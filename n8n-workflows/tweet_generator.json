@@ -1,0 +1,305 @@
+{
+  "name": "Tweet Generator & Scheduler",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "processed_content",
+        "returnAll": false,
+        "limit": 3,
+        "options": {
+          "filter": {
+            "conditions": [
+              {
+                "column": "verification_status",
+                "condition": "eq",
+                "value": "pending"
+              },
+              {
+                "column": "ai_should_post",
+                "condition": "eq",
+                "value": "true"
+              }
+            ]
+          },
+          "sort": {
+            "sortBy": "ai_priority",
+            "order": "desc"
+          }
+        }
+      },
+      "id": "fetch-approved",
+      "name": "Fetch Approved Content",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();
+if (!items || items.length === 0 || items[0].json.message) {
+  return [{ json: { message: 'No approved content to tweet' } }];
+}
+return items.map(item => ({ json: item.json }));"
+      },
+      "id": "split-content",
+      "name": "Split Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "raw_content",
+        "filter": {
+          "conditions": [
+            {
+              "column": "id",
+              "condition": "eq",
+              "value": "={{ $json.raw_content_id }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-raw",
+      "name": "Fetch Raw Content",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are PulseWire, a sharp Twitter account covering urban culture, rap, streaming, and digital trends.\n\nCreate a tweet based on the provided content. Follow these rules:\n- HOOK in first 5 words\n- Use 1-2 relevant emojis\n- Keep under 280 characters\n- Add 🧵 if thread needed\n- Match tone to content type\n- Be factual, use 'allegedly' for unconfirmed\n- Include source attribution when appropriate\n\nReturn ONLY the tweet text, nothing else."
+            },
+            {
+              "role": "user",
+              "content": "=Category: {{ $json.category_id }}\nPriority: {{ $json.ai_priority }}\nAngle: {{ $json.ai_suggested_angle }}\n\nOriginal Content:\n{{ $json.content_text }}\n\nSource: {{ $json.source_account }} ({{ $json.likes }} likes, {{ $json.retweets }} RTs)"
+            }
+          ]
+        }
+      },
+      "id": "generate-tweet",
+      "name": "Generate Tweet",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [1050, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse and validate tweet
+const aiResponse = $input.first().json.content || $input.first().json.message?.content || '';
+let tweetText = aiResponse.trim();
+
+// Clean up
+if (tweetText.startsWith('"') && tweetText.endsWith('"')) {
+  tweetText = tweetText.slice(1, -1);
+}
+if (tweetText.startsWith('Tweet:')) {
+  tweetText = tweetText.replace(/^Tweet:\s*/i, '');
+}
+
+// Ensure under 280 chars
+if (tweetText.length > 280) {
+  tweetText = tweetText.substring(0, 277) + '...';
+}
+
+const rawContent = $input.all()[1]?.json;
+const processedContent = $input.all()[0]?.json;
+
+return [{
+  json: {
+    processed_content_id: processedContent.id,
+    raw_content_id: processedContent.raw_content_id,
+    tweet_text: tweetText,
+    character_count: tweetText.length,
+    category_id: processedContent.category_id,
+    source_account: rawContent?.source_account,
+    ai_priority: processedContent.ai_priority
+  }
+}];"
+      },
+      "id": "parse-tweet",
+      "name": "Parse Tweet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "processed_content",
+        "filter": {
+          "conditions": [
+            {
+              "column": "id",
+              "condition": "eq",
+              "value": "={{ $json.processed_content_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "generated_tweet": "={{ $json.tweet_text }}",
+            "tweet_character_count": "={{ $json.character_count }}",
+            "verification_status": "verified",
+            "scheduled_for": "={{ new Date(Date.now() + 5 * 60000).toISOString() }}"
+          }
+        }
+      },
+      "id": "save-tweet",
+      "name": "Save Generated Tweet",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1450, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#tweets-ready",
+        "text": "=📝 Tweet Generated\n\nPriority: {{ $json.ai_priority }}\nCategory: {{ $json.category_id }}\nLength: {{ $json.character_count }}/280\n\n{{ $json.tweet_text }}\n\nScheduled: 5 minutes",
+        "options": {}
+      },
+      "id": "notify-slack",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1650, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-api",
+          "name": "Slack API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Approved Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Approved Content": {
+      "main": [
+        [
+          {
+            "node": "Split Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Content": {
+      "main": [
+        [
+          {
+            "node": "Fetch Raw Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Raw Content": {
+      "main": [
+        [
+          {
+            "node": "Generate Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Tweet": {
+      "main": [
+        [
+          {
+            "node": "Parse Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Tweet": {
+      "main": [
+        [
+          {
+            "node": "Save Generated Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Generated Tweet": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

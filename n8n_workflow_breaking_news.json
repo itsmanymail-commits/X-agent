@@ -1,0 +1,288 @@
+{
+  "name": "Breaking News Alert System",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "breaking-news",
+        "responseMode": "responseNode"
+      },
+      "id": "breaking-webhook",
+      "name": "Breaking News Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "breaking-news"
+    },
+    {
+      "parameters": {
+        "jsCode": "const payload = $input.first().json.body;\n\n// Validate and categorize breaking news\nconst priorityLevels = {\n  'critical': ['death', 'murder', 'shooting', 'terrorist', 'arrested major artist', 'RICO charges'],\n  'high': ['arrest', 'indictment', 'lawsuit', 'major beef', 'viral incident', 'streaming drama'],\n  'medium': ['new release', 'fashion moment', 'gossip', 'trend']\n};\n\nconst title = (payload.title || '').toLowerCase();\nconst content = (payload.content || '').toLowerCase();\nconst combined = title + ' ' + content;\n\nlet priority = 'low';\nfor (const [level, keywords] of Object.entries(priorityLevels)) {\n  if (keywords.some(kw => combined.includes(kw))) {\n    priority = level;\n    break;\n  }\n}\n\n// Auto-post threshold\nconst autoPost = priority === 'critical' || (priority === 'high' && payload.confirmed);\n\nreturn [{\n  json: {\n    ...payload,\n    priority,\n    autoPost,\n    receivedAt: new Date().toISOString(),\n    requiresApproval: !autoPost\n  }\n}];"
+      },
+      "id": "assess-priority",
+      "name": "Assess Priority",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "auto-post-condition",
+              "leftValue": "={{ $json.autoPost }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "auto-post-check",
+      "name": "Auto-Post Check",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are PulseWire breaking news. Create an urgent, factual breaking news tweet. Use 🚨 emoji. Lead with the key fact. Include 'BREAKING:' if it's truly urgent. Keep under 280 characters. Be accurate above all else. Use 'allegedly' for unconfirmed claims."
+            },
+            {
+              "role": "user",
+              "content": "Priority: {{ $json.priority }}\nTitle: {{ $json.title }}\nContent: {{ $json.content }}\nSource: {{ $json.source }}\nConfirmed: {{ $json.confirmed }}"
+            }
+          ]
+        }
+      },
+      "id": "generate-breaking-tweet",
+      "name": "Generate Breaking Tweet",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [850, 200],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "tweet",
+        "text": "={{ $json.content }}",
+        "additionalFields": {}
+      },
+      "id": "post-breaking",
+      "name": "Post Breaking News",
+      "type": "n8n-nodes-base.twitter",
+      "typeVersion": 2,
+      "position": [1050, 200],
+      "credentials": {
+        "twitterOAuth2Api": {
+          "id": "YOUR_TWITTER_CREDENTIAL",
+          "name": "X/Twitter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#breaking-news",
+        "text": "🚨 BREAKING POSTED (Auto)\n\nPriority: {{ $input.first().json.priority }}\nTweet: {{ $input.first().json.content }}\nPosted at: {{ new Date().toISOString() }}",
+        "options": {}
+      },
+      "id": "notify-breaking-posted",
+      "name": "Notify Breaking Posted",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1250, 200],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#breaking-news",
+        "text": "⏳ APPROVAL NEEDED\n\nPriority: {{ $json.priority }}\nTitle: {{ $json.title }}\nContent: {{ $json.content }}\nSource: {{ $json.source }}\n\nReply with:\n• APPROVE - to post immediately\n• REJECT - to discard\n• EDIT [text] - to modify and post",
+        "options": {}
+      },
+      "id": "request-approval",
+      "name": "Request Approval",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [850, 400],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "Create a draft breaking news tweet for approval. Include 🚨 emoji. Be factual, use 'allegedly' for unconfirmed info. Keep under 280 characters."
+            },
+            {
+              "role": "user",
+              "content": "Priority: {{ $json.priority }}\nTitle: {{ $json.title }}\nContent: {{ $json.content }}"
+            }
+          ]
+        }
+      },
+      "id": "generate-draft",
+      "name": "Generate Draft",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [850, 550],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Breaking News Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "received_at": "={{ $json.receivedAt }}",
+            "priority": "={{ $json.priority }}",
+            "title": "={{ $json.title }}",
+            "content": "={{ $json.content }}",
+            "source": "={{ $json.source }}",
+            "draft_tweet": "={{ $json.content }}",
+            "status": "pending_approval",
+            "approved_by": "",
+            "posted_at": ""
+          }
+        }
+      },
+      "id": "queue-for-approval",
+      "name": "Queue for Approval",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1050, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Breaking News Webhook": {
+      "main": [
+        [
+          {
+            "node": "Assess Priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assess Priority": {
+      "main": [
+        [
+          {
+            "node": "Auto-Post Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto-Post Check": {
+      "main": [
+        [
+          {
+            "node": "Generate Breaking Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Request Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Breaking Tweet": {
+      "main": [
+        [
+          {
+            "node": "Post Breaking News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Breaking News": {
+      "main": [
+        [
+          {
+            "node": "Notify Breaking Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Approval": {
+      "main": [
+        [
+          {
+            "node": "Queue for Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

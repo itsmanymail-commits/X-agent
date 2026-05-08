@@ -1,0 +1,216 @@
+{
+  "name": "Tweet Poster (Browser Automation)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "processed_content",
+        "returnAll": false,
+        "limit": 1,
+        "options": {
+          "filter": {
+            "conditions": [
+              {
+                "column": "verification_status",
+                "condition": "eq",
+                "value": "verified"
+              },
+              {
+                "column": "scheduled_for",
+                "condition": "lte",
+                "value": "={{ new Date().toISOString() }}"
+              },
+              {
+                "column": "posted_at",
+                "condition": "isEmpty"
+              }
+            ]
+          },
+          "sort": {
+            "sortBy": "scheduled_for",
+            "order": "asc"
+          }
+        }
+      },
+      "id": "fetch-scheduled",
+      "name": "Fetch Scheduled Tweet",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();
+if (!items || items.length === 0 || !items[0].json.id) {
+  return [{ json: { message: 'No scheduled tweets ready' } }];
+}
+return [{ json: items[0].json }];"
+      },
+      "id": "check-content",
+      "name": "Check Content",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "processed_content",
+        "filter": {
+          "conditions": [
+            {
+              "column": "id",
+              "condition": "eq",
+              "value": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "posted_at": "={{ new Date().toISOString() }}",
+            "tweet_url": "=https://twitter.com/PulseWireHQ/status/manual-post"
+          }
+        }
+      },
+      "id": "mark-posted",
+      "name": "Mark as Posted",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "tableId": "posted_tweets",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "processed_content_id": "={{ $json.id }}",
+            "tweet_text": "={{ $json.generated_tweet }}",
+            "tweet_url": "=https://twitter.com/PulseWireHQ/status/manual-post",
+            "category_id": "={{ $json.category_id }}"
+          }
+        }
+      },
+      "id": "save-posted",
+      "name": "Save to Posted Tweets",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1050, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#tweets-posted",
+        "text": "=✅ Tweet Posted\n\nCategory: {{ $json.category_id }}\nPosted at: {{ new Date().toISOString() }}\n\nTweet:\n{{ $json.generated_tweet }}",
+        "options": {}
+      },
+      "id": "notify-slack",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1250, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-api",
+          "name": "Slack API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Scheduled Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Scheduled Tweet": {
+      "main": [
+        [
+          {
+            "node": "Check Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Content": {
+      "main": [
+        [
+          {
+            "node": "Mark as Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as Posted": {
+      "main": [
+        [
+          {
+            "node": "Save to Posted Tweets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Posted Tweets": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -1,0 +1,352 @@
+{
+  "name": "Engagement Monitoring & Response",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "engagement-scheduler",
+      "name": "Engagement Scheduler",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "search",
+        "searchTerm": "@PulseWireHQ",
+        "additionalFields": {
+          "resultType": "recent",
+          "count": "20"
+        }
+      },
+      "id": "fetch-mentions",
+      "name": "Fetch Mentions",
+      "type": "n8n-nodes-base.twitter",
+      "typeVersion": 2,
+      "position": [450, 300],
+      "credentials": {
+        "twitterOAuth2Api": {
+          "id": "YOUR_TWITTER_CREDENTIAL",
+          "name": "X/Twitter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Replied Tweets"
+        },
+        "options": {}
+      },
+      "id": "fetch-replied",
+      "name": "Fetch Replied IDs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [450, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get mentions and already-replied IDs\nconst mentions = $input.all()[0]?.json || [];\nconst repliedIds = ($input.all()[1]?.json || []).map(r => r.tweet_id);\n\n// Filter out already replied and bot tweets\nconst newMentions = mentions.filter(m => {\n  const isBot = m.user?.screen_name?.toLowerCase().includes('bot');\n  const alreadyReplied = repliedIds.includes(m.id_str);\n  const isSelf = m.user?.screen_name === 'PulseWireHQ';\n  return !isBot && !alreadyReplied && !isSelf;\n});\n\n// Sort by engagement (likes + retweets)\nnewMentions.sort((a, b) => {\n  const aEngagement = (a.favorite_count || 0) + (a.retweet_count || 0);\n  const bEngagement = (b.favorite_count || 0) + (b.retweet_count || 0);\n  return bEngagement - aEngagement;\n});\n\n// Take top 5 for processing\nconst toProcess = newMentions.slice(0, 5);\n\nreturn toProcess.map(m => ({\n  json: {\n    tweetId: m.id_str,\n    tweetText: m.text,\n    author: m.user?.screen_name,\n    authorFollowers: m.user?.followers_count,\n    engagement: (m.favorite_count || 0) + (m.retweet_count || 0),\n    isReply: !!m.in_reply_to_status_id_str,\n    sentiment: null // Will be determined by AI\n  }\n}));"
+      },
+      "id": "filter-mentions",
+      "name": "Filter Mentions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are PulseWire's engagement AI. Analyze the tweet and determine:\n1. Sentiment: positive, negative, neutral, or question\n2. Priority: high (influencer/verified), medium (engaged follower), low (casual)\n3. Suggested response tone: friendly, defensive, informative, humorous, or ignore\n4. Draft response (if appropriate, max 250 chars)\n\nReturn JSON format: {\"sentiment\": \"...\", \"priority\": \"...\", \"tone\": \"...\", \"response\": \"...\", \"shouldReply\": true/false}"
+            },
+            {
+              "role": "user",
+              "content": "Tweet from @{{ $json.author }} ({{ $json.authorFollowers }} followers): \"{{ $json.tweetText }}\""
+            }
+          ]
+        }
+      },
+      "id": "analyze-sentiment",
+      "name": "Analyze & Draft Response",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "should-reply",
+              "leftValue": "={{ JSON.parse($json.content).shouldReply }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "reply-check",
+      "name": "Reply Check",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "tweet",
+        "text": "={{ JSON.parse($json.content).response }}",
+        "additionalFields": {
+          "inReplyToStatusId": "={{ $json.tweetId }}"
+        }
+      },
+      "id": "post-reply",
+      "name": "Post Reply",
+      "type": "n8n-nodes-base.twitter",
+      "typeVersion": 2,
+      "position": [1250, 200],
+      "credentials": {
+        "twitterOAuth2Api": {
+          "id": "YOUR_TWITTER_CREDENTIAL",
+          "name": "X/Twitter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Replied Tweets"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tweet_id": "={{ $json.tweetId }}",
+            "original_text": "={{ $json.tweetText }}",
+            "author": "={{ $json.author }}",
+            "sentiment": "={{ JSON.parse($input.first().json.content).sentiment }}",
+            "priority": "={{ JSON.parse($input.first().json.content).priority }}",
+            "response_text": "={{ JSON.parse($input.first().json.content).response }}",
+            "replied_at": "={{ new Date().toISOString() }}",
+            "reply_tweet_id": "={{ $json.id }}"
+          }
+        }
+      },
+      "id": "log-reply",
+      "name": "Log Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1450, 200],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Ignored Mentions"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "tweet_id": "={{ $json.tweetId }}",
+            "original_text": "={{ $json.tweetText }}",
+            "author": "={{ $json.author }}",
+            "sentiment": "={{ JSON.parse($input.first().json.content).sentiment }}",
+            "reason": "={{ JSON.parse($input.first().json.content).priority === 'low' ? 'Low priority' : 'Not appropriate' }}",
+            "ignored_at": "={{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "log-ignored",
+      "name": "Log Ignored",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1250, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#engagement",
+        "text": "💬 Engagement Update\n\nProcessed {{ $input.all().length }} mentions\nReplied: {{ $input.all().filter(i => JSON.parse(i.json.content).shouldReply).length }}\nIgnored: {{ $input.all().filter(i => !JSON.parse(i.json.content).shouldReply).length }}\n\nTop mention from @{{ $input.all()[0]?.json?.author }} ({{ $input.all()[0]?.json?.authorFollowers }} followers)",
+        "options": {}
+      },
+      "id": "engagement-summary",
+      "name": "Engagement Summary",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1450, 500],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Engagement Scheduler": {
+      "main": [
+        [
+          {
+            "node": "Fetch Mentions",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Replied IDs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Mentions": {
+      "main": [
+        [
+          {
+            "node": "Filter Mentions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Replied IDs": {
+      "main": [
+        [
+          {
+            "node": "Filter Mentions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Mentions": {
+      "main": [
+        [
+          {
+            "node": "Analyze & Draft Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze & Draft Response": {
+      "main": [
+        [
+          {
+            "node": "Reply Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reply Check": {
+      "main": [
+        [
+          {
+            "node": "Post Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Ignored",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post Reply": {
+      "main": [
+        [
+          {
+            "node": "Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

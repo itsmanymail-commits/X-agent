@@ -1,0 +1,136 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database (Supabase-compatible)
+  db:
+    image: supabase/postgres:15.1.0.147
+    container_name: pulsewire-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+      PGPORT: 5432
+    volumes:
+      - ./supabase/migrations:/docker-entrypoint-initdb.d:ro
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pulsewire-network
+
+  # PostgREST API (Supabase REST API)
+  rest:
+    image: postgrest/postgrest:v11.2.0
+    container_name: pulsewire-rest
+    environment:
+      PGRST_DB_URI: postgres://postgres:postgres@db:5432/postgres
+      PGRST_DB_SCHEMA: public
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: your-jwt-secret-key-at-least-32-characters-long
+      PGRST_DB_POOL: 10
+    ports:
+      - "54321:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - pulsewire-network
+
+  # n8n Workflow Automation
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: pulsewire-n8n
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=${N8N_USER:-admin}
+      - N8N_BASIC_AUTH_PASSWORD=${N8N_PASSWORD:-changeme}
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=db
+      - DB_POSTGRESDB_DATABASE=postgres
+      - DB_POSTGRESDB_USER=postgres
+      - DB_POSTGRESDB_PASSWORD=postgres
+      - WEBHOOK_URL=${N8N_WEBHOOK_URL:-http://localhost:5678}
+      - GENERIC_TIMEZONE=${TZ:-America/New_York}
+      - N8N_DEFAULT_LOCALE=en
+    volumes:
+      - n8n-data:/home/node/.n8n
+      - ./n8n-workflows:/backup:ro
+    ports:
+      - "5678:5678"
+    depends_on:
+      - db
+    networks:
+      - pulsewire-network
+
+  # Twitter Browser Agent
+  agent:
+    build: ./twitter-agent
+    container_name: pulsewire-agent
+    environment:
+      - SUPABASE_URL=http://rest:3000
+      - SUPABASE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB1bHNld2lyZSIsInJvbGUiOiJhbm9uIiwiaWF0IjoxNzAwMDAwMDAwLCJleHAiOjIwMTUzNjAwMDB9.demo
+      - TWITTER_USERNAME=${TWITTER_USERNAME}
+      - TWITTER_PASSWORD=${TWITTER_PASSWORD}
+      - TWITTER_EMAIL=${TWITTER_EMAIL}
+      - HEADLESS=${AGENT_HEADLESS:-true}
+      - CHECK_INTERVAL_MINUTES=${AGENT_CHECK_INTERVAL:-15}
+      - MIN_ENGAGEMENT_THRESHOLD=${AGENT_MIN_ENGAGEMENT:-100}
+      - MAX_TWEETS_PER_ACCOUNT=${AGENT_MAX_TWEETS:-10}
+      - MIN_DELAY=2000
+      - MAX_DELAY=8000
+    volumes:
+      - agent-profile:/app/twitter-profile
+      - agent-logs:/app/logs
+    depends_on:
+      - rest
+    networks:
+      - pulsewire-network
+    restart: unless-stopped
+    # Required for browser in container
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - seccomp:unconfined
+
+  # Optional: pgAdmin for database management
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: pulsewire-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@pulsewire.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin}
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    ports:
+      - "5050:80"
+    volumes:
+      - pgadmin-data:/var/lib/pgadmin
+    depends_on:
+      - db
+    networks:
+      - pulsewire-network
+
+  # Optional: Redis for caching (future use)
+  redis:
+    image: redis:7-alpine
+    container_name: pulsewire-redis
+    volumes:
+      - redis-data:/data
+    networks:
+      - pulsewire-network
+
+volumes:
+  postgres-data:
+  n8n-data:
+  agent-profile:
+  agent-logs:
+  pgadmin-data:
+  redis-data:
+
+networks:
+  pulsewire-network:
+    driver: bridge

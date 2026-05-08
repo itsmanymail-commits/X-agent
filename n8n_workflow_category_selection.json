@@ -1,0 +1,141 @@
+{
+  "name": "Category Selection Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 2
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Category database with scores and metadata\nconst categories = [\n  { id: 1, name: \"UK Road Rap & Drill\", tier: 1, popularity: 92, baseFreq: 4, lastPosted: null, engagement: 1.0 },\n  { id: 2, name: \"Rapper Legal Tracker\", tier: 1, popularity: 95, baseFreq: 0.5, lastPosted: null, engagement: 1.0 },\n  { id: 3, name: \"Streamer University/Drama\", tier: 1, popularity: 98, baseFreq: 2, lastPosted: null, engagement: 1.0 },\n  { id: 4, name: \"Digital Ghetto News\", tier: 1, popularity: 94, baseFreq: 3, lastPosted: null, engagement: 1.0 },\n  { id: 5, name: \"Blind Items & Gossips\", tier: 1, popularity: 90, baseFreq: 24, lastPosted: null, engagement: 1.0 },\n  { id: 6, name: \"Regional US Underground\", tier: 2, popularity: 88, baseFreq: 6, lastPosted: null, engagement: 1.0 },\n  { id: 7, name: \"Lyrics Meaning (Decoding)\", tier: 2, popularity: 85, baseFreq: 8, lastPosted: null, engagement: 1.0 },\n  { id: 8, name: \"Micro-Drama Reviews\", tier: 2, popularity: 91, baseFreq: 24, lastPosted: null, engagement: 1.0 },\n  { id: 9, name: \"Gaming Beef\", tier: 2, popularity: 86, baseFreq: 6, lastPosted: null, engagement: 1.0 },\n  { id: 10, name: \"Celebrity Weird Fashion\", tier: 2, popularity: 84, baseFreq: 12, lastPosted: null, engagement: 1.0 },\n  { id: 11, name: \"Set-Jetting & Leaks\", tier: 3, popularity: 79, baseFreq: 24, lastPosted: null, engagement: 1.0 },\n  { id: 12, name: \"Agentic Lifestyle\", tier: 3, popularity: 89, baseFreq: 8, lastPosted: null, engagement: 1.0 },\n  { id: 13, name: \"Biohacking Scandals\", tier: 3, popularity: 76, baseFreq: 168, lastPosted: null, engagement: 1.0 },\n  { id: 14, name: \"Digital Minimalism\", tier: 3, popularity: 72, baseFreq: 168, lastPosted: null, engagement: 1.0 },\n  { id: 15, name: \"Glickles & Food Virality\", tier: 3, popularity: 68, baseFreq: 48, lastPosted: null, engagement: 1.0 }\n];\n\n// Get current day and hour\nconst now = new Date();\nconst dayOfWeek = now.getDay(); // 0 = Sunday\nconst isWeekend = dayOfWeek === 0 || dayOfWeek === 6;\n\n// Mandatory categories (must post daily)\nconst mandatory = [2, 3, 4]; // Legal Tracker, Streamer Drama, Digital Ghetto\n\n// Calculate selection score for each category\nconst scoredCategories = categories.map(cat => {\n  const hoursSinceLastPost = cat.lastPosted ? \n    (now - new Date(cat.lastPosted)) / (1000 * 60 * 60) : 48;\n  \n  const timeBonus = Math.min(hoursSinceLastPost * 2, 20);\n  const velocityBoost = cat.trendingVelocity || 0;\n  \n  const score = (cat.popularity * 0.4) + \n                (velocityBoost * 0.3) + \n                (timeBonus * 0.2) + \n                (cat.engagement * 10 * 0.1);\n  \n  return { ...cat, score, hoursSinceLastPost };\n});\n\n// Sort by score descending\nscoredCategories.sort((a, b) => b.score - a.score);\n\n// Determine how many categories to select\nconst targetCount = isWeekend ? 3 : 4;\n\n// Always include mandatory categories\nconst selected = [];\nconst mandatoryCats = scoredCategories.filter(c => mandatory.includes(c.id));\nselected.push(...mandatoryCats.slice(0, 3));\n\n// Fill remaining slots with highest scoring non-mandatory\nconst remaining = targetCount - selected.length;\nconst nonMandatory = scoredCategories.filter(c => !mandatory.includes(c.id));\nselected.push(...nonMandatory.slice(0, remaining));\n\nreturn [{\n  json: {\n    timestamp: now.toISOString(),\n    dayOfWeek,\n    isWeekend,\n    selectedCategories: selected.map(c => ({\n      id: c.id,\n      name: c.name,\n      tier: c.tier,\n      score: Math.round(c.score * 100) / 100,\n      hoursSinceLastPost: Math.round(c.hoursSinceLastPost)\n    })),\n    allScores: scoredCategories.map(c => ({\n      id: c.id,\n      name: c.name,\n      score: Math.round(c.score * 100) / 100\n    }))\n  }\n}];"
+      },
+      "id": "calculate-selection",
+      "name": "Calculate Selection",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const selected = $input.first().json.selectedCategories;\nconst outputs = [];\n\nfor (const cat of selected) {\n  outputs.push({\n    json: {\n      categoryId: cat.id,\n      categoryName: cat.name,\n      tier: cat.tier,\n      priority: cat.tier === 1 ? 'high' : cat.tier === 2 ? 'medium' : 'low',\n      selectedAt: new Date().toISOString()\n    }\n  });\n}\n\nreturn outputs;"
+      },
+      "id": "split-categories",
+      "name": "Split Categories",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "YOUR_WEBHOOK_URL/content-fetch",
+        "body": {
+          "categoryId": "={{ $json.categoryId }}",
+          "categoryName": "={{ $json.categoryName }}",
+          "priority": "={{ $json.priority }}"
+        }
+      },
+      "id": "trigger-content-fetch",
+      "name": "Trigger Content Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Selections"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "day_of_week": "={{ $json.dayOfWeek }}",
+            "is_weekend": "={{ $json.isWeekend }}",
+            "selected_categories": "={{ JSON.stringify($json.selectedCategories) }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "log-selection",
+      "name": "Log Selection to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [650, 500],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Calculate Selection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Selection": {
+      "main": [
+        [
+          {
+            "node": "Split Categories",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Selection to Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Categories": {
+      "main": [
+        [
+          {
+            "node": "Trigger Content Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": []
+}

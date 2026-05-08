@@ -1,0 +1,317 @@
+{
+  "name": "Content Aggregation Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "content-fetch",
+        "responseMode": "responseNode"
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "content-fetch"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Category-specific search configurations\nconst categoryConfig = {\n  1: { // UK Road Rap & Drill\n    subreddits: ['ukdrill', 'rapbattles', 'grime', 'ukhiphopheads'],\n    twitterLists: ['uk_rap_news', 'drill_updates'],\n    keywords: ['UK drill', 'road rap', 'London', 'Hackney', 'Brixton', 'diss track'],\n    youtubeChannels: ['GRMDaily', 'LinkUpTV', 'MixtapeMadness']\n  },\n  2: { // Rapper Legal Tracker\n    subreddits: ['hiphopheads', 'rap', 'legaladvice'],\n    twitterLists: ['rap_legal', 'court_updates'],\n    keywords: ['RICO', 'arrested', 'indicted', 'court', 'sentenced', 'rapper jail', 'charges'],\n    newsSources: ['tmz', 'complex', 'xxl', 'hotnewhiphop']\n  },\n  3: { // Streamer University/Drama\n    subreddits: ['LivestreamFail', 'KaiCenat', 'IShowSpeed', 'twitch'],\n    twitterLists: ['streamer_drama', 'kick_updates'],\n    keywords: ['Kai Cenat', 'IShowSpeed', 'xQc', 'Adin Ross', 'streaming', 'Twitch', 'Kick', 'drama'],\n    youtubeChannels: ['DramaAlert', 'Penguinz0']\n  },\n  4: { // Digital Ghetto News\n    subreddits: ['PublicFreakout', 'ActualPublicFreakouts', 'StreetFights'],\n    twitterLists: ['viral_videos', 'hood_news'],\n    keywords: ['viral video', 'fight', 'caught on camera', 'hood', 'street'],\n    tiktokTags: ['viral', 'fights', 'hood']\n  },\n  5: { // Blind Items & Gossips\n    subreddits: ['Fauxmoi', 'Deuxmoi', 'popculturechat', 'celebgossip'],\n    twitterAccounts: ['deuxmoi', 'entylawyer'],\n    keywords: ['blind item', 'celebrity gossip', 'rumor', 'tea', 'allegedly']\n  },\n  6: { // Regional US Underground\n    subreddits: ['hiphopheads', 'jerseyclub', 'detroitrap', 'milwaukeehiphop'],\n    keywords: ['Jersey Club', 'Detroit rap', 'Milwaukee', 'Sample Drill', 'underground rap', 'regional']\n  },\n  7: { // Lyrics Meaning\n    subreddits: ['rapgenius', 'hiphopheads', 'lyrics'],\n    keywords: ['lyrics meaning', 'song meaning', 'decode', 'breakdown', 'bars explained']\n  },\n  8: { // Micro-Dramas\n    subreddits': ['ReelShort', 'shortdrama', 'tiktokdrama'],\n    keywords: ['micro drama', 'ReelShort', 'DramaBox', 'short series', 'vertical drama']\n  },\n  9: { // Gaming Beef\n    subreddits: ['LivestreamFail', 'esports', 'GTARP', 'gaming'],\n    keywords: ['esports drama', 'GTA RP', 'gaming beef', 'esports', 'tournament', 'cheating']\n  },\n  10: { // Celebrity Fashion\n    subreddits: ['fashion', 'celebrityfashion', 'redcarpet'],\n    keywords: ['celebrity fashion', 'red carpet', 'eclectic maximalism', 'weird fashion', 'aviators']\n  },\n  11: { // Set-Jetting & Leaks\n    subreddits: ['MarvelStudiosSpoilers', 'DC_Cinematic', 'television'],\n    keywords: ['filming location', 'set photos', 'leaked', 'Marvel filming', 'HBO filming']\n  },\n  12: { // Agentic Lifestyle\n    subreddits: ['singularity', 'ArtificialInteligence', 'ChatGPT'],\n    keywords: ['AI agent', 'AI ghostwriter', 'rapper AI', 'AI influencer', 'agentic']\n  },\n  13: { // Biohacking\n    subreddits': ['biohacking', 'longevity', 'supplements'],\n    keywords: ['biohacking', 'PDRN', 'salmon DNA', 'longevity drug', 'celebrity treatment']\n  },\n  14: { // Digital Minimalism\n    subreddits': ['digitalminimalism', 'nosurf', 'simpleliving'],\n    keywords: ['digital detox', 'offline', 'deleted social media', 'quit social media']\n  },\n  15: { // Glickles & Food\n    subreddits': ['FoodPorn', 'WeirdFood', 'mukbang'],\n    keywords: ['Glickles', 'glitter pickles', 'viral food', 'food trend', 'weird food']\n  }\n};\n\nconst categoryId = $input.first().json.body.categoryId;\nconst config = categoryConfig[categoryId] || categoryConfig[1];\n\nreturn [{\n  json: {\n    categoryId: categoryId,\n    categoryName: $input.first().json.body.categoryName,\n    priority: $input.first().json.body.priority,\n    config: config,\n    fetchTime: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "configure-search",
+      "name": "Configure Search",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://www.reddit.com/r/{{ $json.config.subreddits[0] }}/hot.json?limit=10",
+        "options": {
+          "headers": {
+            "User-Agent": "PulseWireBot/1.0"
+          }
+        }
+      },
+      "id": "reddit-fetch",
+      "name": "Reddit Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 100]
+    },
+    {
+      "parameters": {
+        "url": "https://api.twitter.com/2/lists/{{ $json.config.twitterLists[0] }}/tweets?max_results=10",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "twitter-fetch",
+      "name": "Twitter/X Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 250],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_TWITTER_CREDENTIAL",
+          "name": "Twitter API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://newsapi.org/v2/everything",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.config.keywords[0] }}"
+            },
+            {
+              "name": "sortBy",
+              "value": "publishedAt"
+            },
+            {
+              "name": "pageSize",
+              "value": "10"
+            },
+            {
+              "name": "apiKey",
+              "value": "YOUR_NEWSAPI_KEY"
+            }
+          ]
+        }
+      },
+      "id": "newsapi-fetch",
+      "name": "NewsAPI Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 400]
+    },
+    {
+      "parameters": {
+        "url": "https://www.googleapis.com/youtube/v3/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "part",
+              "value": "snippet"
+            },
+            {
+              "name": "q",
+              "value": "={{ $json.config.keywords[0] }}"
+            },
+            {
+              "name": "order",
+              "value": "date"
+            },
+            {
+              "name": "maxResults",
+              "value": "10"
+            },
+            {
+              "name": "key",
+              "value": "YOUR_YOUTUBE_API_KEY"
+            }
+          ]
+        }
+      },
+      "id": "youtube-fetch",
+      "name": "YouTube Fetch",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 550]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Merge and process all sources\nconst redditData = $input.all()[0]?.json?.data?.children || [];\nconst twitterData = $input.all()[1]?.json?.data || [];\nconst newsData = $input.all()[2]?.json?.articles || [];\nconst youtubeData = $input.all()[3]?.json?.items || [];\n\nconst allItems = [];\n\n// Process Reddit posts\nredditData.forEach(post => {\n  if (post.data.score > 50) {\n    allItems.push({\n      source: 'reddit',\n      title: post.data.title,\n      url: `https://reddit.com${post.data.permalink}`,\n      score: post.data.score,\n      created: new Date(post.data.created_utc * 1000).toISOString(),\n      excerpt: post.data.selftext?.substring(0, 200) || '',\n      type: 'discussion'\n    });\n  }\n});\n\n// Process tweets\ntwitterData.forEach(tweet => {\n  allItems.push({\n    source: 'twitter',\n    title: tweet.text?.substring(0, 100) || 'Tweet',\n    url: `https://twitter.com/i/web/status/${tweet.id}`,\n    score: tweet.public_metrics?.like_count || 0,\n    created: tweet.created_at,\n    excerpt: tweet.text || '',\n    type: 'social'\n  });\n});\n\n// Process news articles\nnewsData.forEach(article => {\n  allItems.push({\n    source: 'news',\n    title: article.title,\n    url: article.url,\n    score: 100, // News gets priority\n    created: article.publishedAt,\n    excerpt: article.description || '',\n    type: 'news'\n  });\n});\n\n// Process YouTube videos\nyoutubeData.forEach(video => {\n  allItems.push({\n    source: 'youtube',\n    title: video.snippet?.title,\n    url: `https://youtube.com/watch?v=${video.id?.videoId}`,\n    score: 75,\n    created: video.snippet?.publishedAt,\n    excerpt: video.snippet?.description?.substring(0, 200) || '',\n    type: 'video'\n  });\n});\n\n// Sort by score and recency\nallItems.sort((a, b) => {\n  const scoreDiff = b.score - a.score;\n  if (Math.abs(scoreDiff) > 20) return scoreDiff;\n  return new Date(b.created) - new Date(a.created);\n});\n\n// Remove duplicates (similar titles)\nconst uniqueItems = [];\nconst seenTitles = new Set();\nallItems.forEach(item => {\n  const normalized = item.title?.toLowerCase().replace(/[^a-z0-9]/g, '').substring(0, 30);\n  if (!seenTitles.has(normalized)) {\n    seenTitles.add(normalized);\n    uniqueItems.push(item);\n  }\n});\n\n// Take top 5\nconst topItems = uniqueItems.slice(0, 5);\n\nreturn [{\n  json: {\n    categoryId: $input.first().json.categoryId,\n    categoryName: $input.first().json.categoryName,\n    fetchTime: new Date().toISOString(),\n    totalFound: allItems.length,\n    uniqueFound: uniqueItems.length,\n    topItems: topItems\n  }\n}];"
+      },
+      "id": "merge-process",
+      "name": "Merge & Process",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are a content curator for a Twitter account focused on urban culture, rap, streaming, and digital trends. Analyze the provided articles/posts and determine which would make the best Twitter content. Consider: newsworthiness, cultural relevance, accuracy, and engagement potential. Return a JSON array of the top 2-3 items with a brief summary and suggested tweet angle for each."
+            },
+            {
+              "role": "user",
+              "content": "={{ JSON.stringify($json.topItems) }}"
+            }
+          ]
+        }
+      },
+      "id": "ai-curate",
+      "name": "AI Curation",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [1050, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "category_id": "={{ $json.categoryId }}",
+            "category_name": "={{ $json.categoryName }}",
+            "title": "={{ $json.title }}",
+            "source_url": "={{ $json.url }}",
+            "excerpt": "={{ $json.excerpt }}",
+            "suggested_angle": "={{ $json.angle }}",
+            "priority": "={{ $json.priority }}",
+            "status": "pending",
+            "added_at": "={{ new Date().toISOString() }}"
+          }
+        }
+      },
+      "id": "add-to-queue",
+      "name": "Add to Content Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1250, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Trigger": {
+      "main": [
+        [
+          {
+            "node": "Configure Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Configure Search": {
+      "main": [
+        [
+          {
+            "node": "Reddit Fetch",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Twitter/X Fetch",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "NewsAPI Fetch",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "YouTube Fetch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reddit Fetch": {
+      "main": [
+        [
+          {
+            "node": "Merge & Process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twitter/X Fetch": {
+      "main": [
+        [
+          {
+            "node": "Merge & Process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NewsAPI Fetch": {
+      "main": [
+        [
+          {
+            "node": "Merge & Process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube Fetch": {
+      "main": [
+        [
+          {
+            "node": "Merge & Process",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge & Process": {
+      "main": [
+        [
+          {
+            "node": "AI Curation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Curation": {
+      "main": [
+        [
+          {
+            "node": "Add to Content Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

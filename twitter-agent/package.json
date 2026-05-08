@@ -1,0 +1,30 @@
+{
+  "name": "pulsewire-twitter-agent",
+  "version": "1.0.0",
+  "description": "Browser-based Twitter monitoring agent for PulseWire",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "nodemon index.js",
+    "test": "jest",
+    "setup": "node scripts/setup.js",
+    "login": "HEADLESS=false node scripts/first-login.js"
+  },
+  "keywords": ["twitter", "monitoring", "playwright", "automation"],
+  "author": "PulseWire",
+  "license": "MIT",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.39.0",
+    "playwright": "^1.40.0",
+    "dotenv": "^16.3.1",
+    "winston": "^3.11.0",
+    "node-cron": "^3.0.3"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.2",
+    "jest": "^29.7.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

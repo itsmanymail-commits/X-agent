@@ -1,0 +1,318 @@
+{
+  "name": "Content Processor - AI Analysis",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "raw_content",
+        "returnAll": false,
+        "limit": 5,
+        "options": {
+          "filter": {
+            "conditions": [
+              {
+                "column": "status",
+                "condition": "eq",
+                "value": "pending"
+              }
+            ]
+          },
+          "sort": {
+            "sortBy": "engagement_score",
+            "order": "desc"
+          }
+        }
+      },
+      "id": "fetch-pending",
+      "name": "Fetch Pending Content",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [450, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split items for individual processing
+const items = $input.all();
+if (!items || items.length === 0) {
+  return [{ json: { message: 'No pending content' } }];
+}
+return items.map(item => ({ json: item.json }));"
+      },
+      "id": "split-items",
+      "name": "Split Items",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are PulseWire's content analyzer. Analyze the provided content and return a JSON object with these exact fields:\n{\n  \"summary\": \"Brief summary max 100 chars\",\n  \"sentiment\": \"positive|negative|neutral|controversial\",\n  \"priority\": \"critical|high|medium|low\",\n  \"suggested_angle\": \"How to frame for Twitter\",\n  \"confidence\": 0.85,\n  \"should_post\": true|false,\n  \"reasoning\": \"Why it should or shouldn't be posted\",\n  \"category_match\": \"How well it fits the category 1-10\"\n}\n\nBe critical - only approve truly newsworthy or engaging content."
+            },
+            {
+              "role": "user",
+              "content": "=Source: {{ $json.source_type }}\nAccount: {{ $json.source_account }}\nCategory: {{ $json.category_id }}\nContent: {{ $json.content_text }}\nEngagement: {{ $json.likes }} likes, {{ $json.retweets }} RTs, {{ $json.replies }} replies"
+            }
+          ]
+        }
+      },
+      "id": "ai-analyze",
+      "name": "AI Analyze Content",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-api",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response
+const aiResponse = $input.first().json.content || $input.first().json.message?.content || '';
+let parsed;
+
+try {
+  // Try to extract JSON from response
+  const jsonMatch = aiResponse.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    parsed = JSON.parse(jsonMatch[0]);
+  } else {
+    parsed = JSON.parse(aiResponse);
+  }
+} catch (e) {
+  // Fallback parsing
+  parsed = {
+    summary: aiResponse.substring(0, 100),
+    sentiment: 'neutral',
+    priority: 'medium',
+    suggested_angle: aiResponse.substring(0, 200),
+    confidence: 0.5,
+    should_post: true,
+    reasoning: 'Parse error: ' + e.message,
+    category_match: 5
+  };
+}
+
+const rawContent = $input.first().json;
+
+return [{
+  json: {
+    raw_content_id: rawContent.id,
+    category_id: rawContent.category_id,
+    ai_summary: parsed.summary,
+    ai_sentiment: parsed.sentiment,
+    ai_priority: parsed.priority,
+    ai_suggested_angle: parsed.suggested_angle,
+    ai_confidence: parsed.confidence,
+    ai_should_post: parsed.should_post,
+    ai_reasoning: parsed.reasoning,
+    category_match: parsed.category_match,
+    verification_status: parsed.should_post ? 'pending' : 'rejected'
+  }
+}];"
+      },
+      "id": "parse-analysis",
+      "name": "Parse AI Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "tableId": "processed_content",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "raw_content_id": "={{ $json.raw_content_id }}",
+            "category_id": "={{ $json.category_id }}",
+            "ai_summary": "={{ $json.ai_summary }}",
+            "ai_sentiment": "={{ $json.ai_sentiment }}",
+            "ai_priority": "={{ $json.ai_priority }}",
+            "ai_suggested_angle": "={{ $json.ai_suggested_angle }}",
+            "ai_confidence": "={{ $json.ai_confidence }}",
+            "ai_should_post": "={{ $json.ai_should_post }}",
+            "ai_reasoning": "={{ $json.ai_reasoning }}",
+            "verification_status": "={{ $json.verification_status }}"
+          }
+        }
+      },
+      "id": "save-analysis",
+      "name": "Save to Processed Content",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1250, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "raw_content",
+        "filter": {
+          "conditions": [
+            {
+              "column": "id",
+              "condition": "eq",
+              "value": "={{ $json.raw_content_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "analyzing",
+            "processed_at": "={{ new Date().toISOString() }}",
+            "processed_by": "ai"
+          }
+        }
+      },
+      "id": "update-raw",
+      "name": "Update Raw Status",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1450, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-local",
+          "name": "Supabase Local"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#content-processed",
+        "text": "=✅ Content Analyzed\n\nPriority: {{ $json.ai_priority }}\nShould Post: {{ $json.ai_should_post }}\nConfidence: {{ $json.ai_confidence }}\n\nSummary: {{ $json.ai_summary }}\nReasoning: {{ $json.ai_reasoning }}",
+        "options": {}
+      },
+      "id": "notify-slack",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1650, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-api",
+          "name": "Slack API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Fetch Pending Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Pending Content": {
+      "main": [
+        [
+          {
+            "node": "Split Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Items": {
+      "main": [
+        [
+          {
+            "node": "AI Analyze Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Analyze Content": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Analysis": {
+      "main": [
+        [
+          {
+            "node": "Save to Processed Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Processed Content": {
+      "main": [
+        [
+          {
+            "node": "Update Raw Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Raw Status": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

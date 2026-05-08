@@ -1,0 +1,311 @@
+{
+  "name": "Tweet Generation & Posting",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 3
+            }
+          ]
+        }
+      },
+      "id": "post-scheduler",
+      "name": "Post Scheduler",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Queue"
+        },
+        "options": {}
+      },
+      "id": "fetch-queue",
+      "name": "Fetch Content Queue",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [450, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter for pending items and sort by priority\nconst items = $input.all()[0]?.json || [];\n\nconst pendingItems = items.filter(item => item.status === 'pending');\n\n// Sort by priority (high > medium > low) and then by added time\nconst priorityOrder = { 'high': 3, 'medium': 2, 'low': 1 };\n\npendingItems.sort((a, b) => {\n  const priorityDiff = priorityOrder[b.priority] - priorityOrder[a.priority];\n  if (priorityDiff !== 0) return priorityDiff;\n  return new Date(a.added_at) - new Date(b.added_at);\n});\n\n// Take the top item\nconst nextItem = pendingItems[0];\n\nif (!nextItem) {\n  return [{ json: { message: 'No pending items found' } }];\n}\n\nreturn [{\n  json: {\n    rowIndex: items.findIndex(i => i.title === nextItem.title) + 2, // +2 for header row\n    ...nextItem\n  }\n}];"
+      },
+      "id": "select-next-item",
+      "name": "Select Next Item",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 300]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4-turbo-preview",
+        "options": {},
+        "messages": {
+          "messages": [
+            {
+              "role": "system",
+              "content": "You are PulseWire, a sharp, insider-knowledge Twitter account covering urban culture, rap, streaming, and digital trends. Your voice is: confident but not arrogant, meme-literate, culturally aware, and fast.\n\nCreate a tweet based on the provided content. Follow these guidelines:\n- Hook in first 5 words\n- Use relevant emojis (1-2 max)\n- Keep under 280 characters\n- Include thread indicator (🧵) if needed for longer content\n- Add relevant hashtags (1-2 max, only if trending)\n- Match tone to content type (breaking = urgent, gossip = tea emoji, analysis = thoughtful)\n\nReturn ONLY the tweet text, nothing else."
+            },
+            {
+              "role": "user",
+              "content": "Category: {{ $json.category_name }}\nTitle: {{ $json.title }}\nExcerpt: {{ $json.excerpt }}\nSuggested Angle: {{ $json.suggested_angle }}\nSource: {{ $json.source_url }}"
+            }
+          ]
+        }
+      },
+      "id": "generate-tweet",
+      "name": "Generate Tweet",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1,
+      "position": [850, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "YOUR_OPENAI_CREDENTIAL",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse AI response to extract tweet text\nconst aiResponse = $input.first().json.content || $input.first().json.message?.content || '';\n\n// Clean up the response\nlet tweetText = aiResponse\n  .replace(/^["']|["']$/g, '') // Remove surrounding quotes\n  .replace(/^Tweet:\s*/i, '') // Remove "Tweet:" prefix\n  .trim();\n\n// Ensure under 280 chars\nif (tweetText.length > 280) {\n  tweetText = tweetText.substring(0, 277) + '...';\n}\n\nreturn [{\n  json: {\n    tweetText: tweetText,\n    characterCount: tweetText.length,\n    rowIndex: $input.first().json.rowIndex,\n    categoryName: $input.first().json.category_name,\n    sourceUrl: $input.first().json.source_url\n  }\n}];"
+      },
+      "id": "parse-tweet",
+      "name": "Parse Tweet",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1050, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "ready_to_post",
+            "generated_tweet": "={{ $json.tweetText }}",
+            "generated_at": "={{ new Date().toISOString() }}"
+          }
+        },
+        "options": {
+          "dataStartRow": "={{ $json.rowIndex }}",
+          "range": "A{{ $json.rowIndex }}:Z{{ $json.rowIndex }}"
+        }
+      },
+      "id": "update-queue-status",
+      "name": "Update Queue Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1250, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "tweet",
+        "text": "={{ $json.tweetText }}",
+        "additionalFields": {}
+      },
+      "id": "post-to-twitter",
+      "name": "Post to X/Twitter",
+      "type": "n8n-nodes-base.twitter",
+      "typeVersion": 2,
+      "position": [1450, 300],
+      "credentials": {
+        "twitterOAuth2Api": {
+          "id": "YOUR_TWITTER_CREDENTIAL",
+          "name": "X/Twitter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "Content Queue"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Queue"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "posted",
+            "tweet_id": "={{ $json.id }}",
+            "posted_at": "={{ new Date().toISOString() }}",
+            "tweet_url": "=https://twitter.com/i/web/status/{{ $json.id }}"
+          }
+        },
+        "options": {
+          "dataStartRow": "={{ $input.first().json.rowIndex }}",
+          "range": "A{{ $input.first().json.rowIndex }}:Z{{ $input.first().json.rowIndex }}"
+        }
+      },
+      "id": "mark-posted",
+      "name": "Mark as Posted",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.2,
+      "position": [1650, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "YOUR_GOOGLE_CREDENTIAL",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "#content-posted",
+        "text": "✅ New tweet posted!\n\nCategory: {{ $input.first().json.categoryName }}\nTweet: {{ $input.first().json.tweetText }}\nURL: https://twitter.com/i/web/status/{{ $json.id }}",
+        "options": {}
+      },
+      "id": "notify-slack",
+      "name": "Notify Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [1850, 300],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL",
+          "name": "Slack account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Post Scheduler": {
+      "main": [
+        [
+          {
+            "node": "Fetch Content Queue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Content Queue": {
+      "main": [
+        [
+          {
+            "node": "Select Next Item",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Next Item": {
+      "main": [
+        [
+          {
+            "node": "Generate Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Tweet": {
+      "main": [
+        [
+          {
+            "node": "Parse Tweet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Tweet": {
+      "main": [
+        [
+          {
+            "node": "Update Queue Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Queue Status": {
+      "main": [
+        [
+          {
+            "node": "Post to X/Twitter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to X/Twitter": {
+      "main": [
+        [
+          {
+            "node": "Mark as Posted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark as Posted": {
+      "main": [
+        [
+          {
+            "node": "Notify Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
